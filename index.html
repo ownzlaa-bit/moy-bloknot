@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E1116">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Мой блокнот — личный дневник сериалов и заметок. Работает без интернета, вход по отпечатку пальца или паролю.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Блокнот">
+  <title>Мой блокнот</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+
+    <!-- SCREEN 1: First-time Setup -->
+    <section id="setup-screen" class="auth-screen" hidden aria-label="Первая настройка">
+      <div class="auth-card">
+        <div class="brand-mark" aria-hidden="true">
+          <img src="./icons/icon-192.png" alt="" width="64" height="64">
+        </div>
+        <h1 class="auth-title">Мой блокнот</h1>
+        <p class="auth-subtitle">
+          Личный список сериалов и заметок.<br>
+          Все записи хранятся только на вашем телефоне и работают без интернета.
+        </p>
+
+        <form id="setup-form" class="auth-form" novalidate>
+          <div class="field">
+            <label for="setup-password">Придумайте пароль</label>
+            <div class="input-with-action">
+              <input
+                id="setup-password"
+                type="password"
+                inputmode="text"
+                autocomplete="new-password"
+                placeholder="Минимум 4 символа"
+                required
+              >
+              <button type="button" class="icon-btn-inline" data-toggle-password="setup-password" aria-label="Показать или скрыть пароль">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="setup-password-confirm">Повторите пароль</label>
+            <div class="input-with-action">
+              <input
+                id="setup-password-confirm"
+                type="password"
+                inputmode="text"
+                autocomplete="new-password"
+                placeholder="Введите пароль ещё раз"
+                required
+              >
+              <button type="button" class="icon-btn-inline" data-toggle-password="setup-password-confirm" aria-label="Показать или скрыть пароль">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <label id="setup-biometric-row" class="toggle-card" hidden>
+            <span class="toggle-card-text">
+              <strong>Вход по отпечатку пальца</strong>
+              <small>Если отпечаток не сработает, подойдёт пароль</small>
+            </span>
+            <input id="setup-enable-biometric" type="checkbox" class="switch-input" checked>
+            <span class="switch-ui" aria-hidden="true"></span>
+          </label>
+
+          <p id="setup-error" class="form-error" role="alert" hidden></p>
+
+          <button type="submit" class="btn btn-primary btn-block">
+            Создать блокнот
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- SCREEN 2: Lock Screen -->
+    <section id="lock-screen" class="auth-screen" hidden aria-label="Вход в блокнот">
+      <div class="auth-card">
+        <div class="lock-icon-wrap" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="11" width="16" height="10" rx="3"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+        </div>
+        <h1 class="auth-title">Мой блокнот</h1>
+        <p class="auth-subtitle">Подтвердите вход, чтобы открыть записи</p>
+
+        <div id="biometric-unlock-block" class="biometric-block" hidden>
+          <button id="btn-biometric-unlock" type="button" class="btn btn-biometric btn-block">
+            <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/>
+              <path d="M14 13.12c0 2.38 0 6.38-1 8.88"/>
+              <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/>
+              <path d="M2 12a10 10 0 0 1 18-6"/>
+              <path d="M2 16h.01"/>
+              <path d="M21.8 16c.2-2 .131-5.354 0-6"/>
+              <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/>
+              <path d="M8.65 22c.21-.66.45-1.32.57-2"/>
+              <path d="M9 6.8a6 6 0 0 1 9 5.2v2"/>
+            </svg>
+            <span>Войти по отпечатку</span>
+          </button>
+          <p id="biometric-hint" class="auth-hint" hidden></p>
+          <div class="divider-label"><span>или введите пароль</span></div>
+        </div>
+
+        <form id="unlock-form" class="auth-form" novalidate>
+          <div class="field">
+            <label for="unlock-password" class="sr-only">Пароль</label>
+            <div class="input-with-action">
+              <input
+                id="unlock-password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="Ваш пароль"
+                required
+              >
+              <button type="button" class="icon-btn-inline" data-toggle-password="unlock-password" aria-label="Показать или скрыть пароль">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <p id="unlock-error" class="form-error" role="alert" hidden></p>
+
+          <button id="btn-password-unlock" type="submit" class="btn btn-primary btn-block">
+            Войти
+          </button>
+        </form>
+
+        <button id="btn-forgot-password" type="button" class="link-btn">
+          Забыли пароль?
+        </button>
+      </div>
+    </section>
+
+    <!-- SCREEN 3: Main App -->
+    <div id="main-screen" class="main-screen" hidden>
+      <header class="app-header">
+        <div class="header-left">
+          <h1 id="header-title" class="header-title">Сериалы</h1>
+          <span id="offline-badge" class="status-badge" hidden>Без сети</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-lock-now" type="button" class="icon-btn" aria-label="Закрыть на замок" title="Закрыть на замок">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="11" width="16" height="10" rx="3"/>
+              <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+            </svg>
+          </button>
+          <button id="btn-open-settings" type="button" class="icon-btn" aria-label="Настройки" title="Настройки">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- TAB: SERIES -->
+        <section id="tab-series" class="tab-panel" aria-label="Сериалы">
+          <div class="panel-top-actions">
+            <button id="btn-add-series" type="button" class="btn btn-primary btn-block btn-add">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+              <span>Добавить сериал</span>
+            </button>
+          </div>
+
+          <div id="series-search-wrap" class="search-wrap" hidden>
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="m20 20-3.5-3.5"/>
+            </svg>
+            <input id="series-search" type="search" placeholder="Найти сериал…" autocomplete="off">
+            <button id="series-search-clear" type="button" class="search-clear" aria-label="Очистить поиск" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <p id="series-count" class="list-meta" hidden></p>
+          <div id="series-list" class="card-list"></div>
+          <div id="series-empty" class="empty-state" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="7" width="20" height="14" rx="3"/>
+                <path d="m17 2-5 5-5-5"/>
+              </svg>
+            </div>
+            <h2 id="series-empty-title">Пока нет сериалов</h2>
+            <p id="series-empty-text">Нажмите «Добавить сериал», чтобы запомнить сезон, серию и минуту остановки.</p>
+          </div>
+        </section>
+
+        <!-- TAB: NOTES -->
+        <section id="tab-notes" class="tab-panel" hidden aria-label="Заметки">
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="m20 20-3.5-3.5"/>
+            </svg>
+            <input id="notes-search" type="search" placeholder="Поиск по заметкам…" autocomplete="off">
+            <button id="notes-search-clear" type="button" class="search-clear" aria-label="Очистить поиск" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="panel-top-actions">
+            <button id="btn-add-note" type="button" class="btn btn-primary btn-block btn-add">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+              <span>Новая заметка</span>
+            </button>
+          </div>
+
+          <p id="notes-count" class="list-meta" hidden></p>
+          <div id="notes-list" class="card-list"></div>
+          <div id="notes-empty" class="empty-state" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>
+                <path d="M14 2v6h6"/>
+                <path d="M8 13h8M8 17h5"/>
+              </svg>
+            </div>
+            <h2 id="notes-empty-title">Пока нет заметок</h2>
+            <p id="notes-empty-text">Запишите важную мысль, список покупок или идею — она всегда будет под рукой.</p>
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Navigation -->
+      <nav class="bottom-nav" aria-label="Разделы">
+        <button id="nav-series" type="button" class="nav-btn is-active" data-tab="series" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="7" width="20" height="14" rx="3"/>
+            <path d="m17 2-5 5-5-5"/>
+          </svg>
+          <span>Сериалы</span>
+        </button>
+        <button id="nav-notes" type="button" class="nav-btn" data-tab="notes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>
+            <path d="M14 2v6h6"/>
+            <path d="M8 13h8M8 17h5"/>
+          </svg>
+          <span>Заметки</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- MODAL: Series Editor -->
+    <div id="series-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="series-modal-title">
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 id="series-modal-title">Новый сериал</h2>
+          <button type="button" class="icon-btn" data-close-modal="series-modal" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <form id="series-form" class="sheet-body" novalidate>
+          <input id="series-id" type="hidden">
+
+          <div class="field">
+            <label for="series-title">Название сериала</label>
+            <input id="series-title" type="text" placeholder="Например: Во все тяжкие" maxlength="120" required>
+          </div>
+
+          <div class="stepper-grid">
+            <div class="stepper-card">
+              <label for="series-season">Сезон</label>
+              <div class="stepper">
+                <button type="button" class="stepper-btn" data-step="series-season" data-delta="-1" aria-label="Уменьшить сезон">−</button>
+                <input id="series-season" type="number" inputmode="numeric" min="1" max="99" value="1">
+                <button type="button" class="stepper-btn" data-step="series-season" data-delta="1" aria-label="Увеличить сезон">+</button>
+              </div>
+            </div>
+
+            <div class="stepper-card">
+              <label for="series-episode">Серия</label>
+              <div class="stepper">
+                <button type="button" class="stepper-btn" data-step="series-episode" data-delta="-1" aria-label="Уменьшить серию">−</button>
+                <input id="series-episode" type="number" inputmode="numeric" min="1" max="999" value="1">
+                <button type="button" class="stepper-btn" data-step="series-episode" data-delta="1" aria-label="Увеличить серию">+</button>
+              </div>
+            </div>
+
+            <div class="stepper-card">
+              <label for="series-minute">Минута</label>
+              <div class="stepper">
+                <button type="button" class="stepper-btn" data-step="series-minute" data-delta="-1" aria-label="Уменьшить минуту">−</button>
+                <input id="series-minute" type="number" inputmode="numeric" min="0" max="999" value="0">
+                <button type="button" class="stepper-btn" data-step="series-minute" data-delta="1" aria-label="Увеличить минуту">+</button>
+              </div>
+            </div>
+          </div>
+
+          <p id="series-form-error" class="form-error" role="alert" hidden></p>
+
+          <div class="sheet-actions">
+            <button type="submit" class="btn btn-primary btn-block">Сохранить</button>
+            <button id="btn-delete-series" type="button" class="btn btn-danger-soft btn-block" hidden>
+              Удалить сериал
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Note Editor -->
+    <div id="note-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
+      <div class="sheet sheet-tall">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 id="note-modal-title">Новая заметка</h2>
+          <button type="button" class="icon-btn" data-close-modal="note-modal" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <form id="note-form" class="sheet-body sheet-body-flex" novalidate>
+          <input id="note-id" type="hidden">
+
+          <div class="field">
+            <label for="note-title">Заголовок (необязательно)</label>
+            <input id="note-title" type="text" placeholder="О чём заметка?" maxlength="160">
+          </div>
+
+          <div class="field field-grow">
+            <label for="note-content">Текст заметки</label>
+            <textarea id="note-content" placeholder="Напишите всё, что нужно запомнить…" rows="7"></textarea>
+          </div>
+
+          <p id="note-form-error" class="form-error" role="alert" hidden></p>
+
+          <div class="sheet-actions">
+            <button type="submit" class="btn btn-primary btn-block">Сохранить</button>
+            <button id="btn-delete-note" type="button" class="btn btn-danger-soft btn-block" hidden>
+              Удалить заметку
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Settings -->
+    <div id="settings-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="sheet sheet-tall">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 id="settings-modal-title">Настройки</h2>
+          <button type="button" class="icon-btn" data-close-modal="settings-modal" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="sheet-body settings-list">
+          <div class="settings-group">
+            <h3 class="settings-heading">Вход и защита</h3>
+
+            <div class="setting-item">
+              <div class="setting-copy">
+                <strong>Вход по отпечатку</strong>
+                <small id="settings-biometric-status">Проверка…</small>
+              </div>
+              <button id="btn-toggle-biometric" type="button" class="btn btn-secondary btn-sm">
+                Включить
+              </button>
+            </div>
+
+            <div class="setting-item setting-item-col">
+              <div class="setting-copy">
+                <label for="settings-autolock"><strong>Блокировать автоматически</strong></label>
+                <small>Когда вы сворачиваете приложение</small>
+              </div>
+              <select id="settings-autolock" class="select-input">
+                <option value="0">Сразу</option>
+                <option value="30000" selected>Через 30 секунд</option>
+                <option value="300000">Через 5 минут</option>
+                <option value="-1">Только по кнопке замка</option>
+              </select>
+            </div>
+
+            <button id="btn-open-change-password" type="button" class="btn btn-secondary btn-block">
+              Сменить пароль
+            </button>
+          </div>
+
+          <div class="settings-group">
+            <h3 class="settings-heading">Копия данных</h3>
+            <p class="settings-note">
+              Все данные хранятся только на этом телефоне. Иногда сохраняйте копию в файл, чтобы не потерять записи при смене телефона.
+            </p>
+            <button id="btn-export-backup" type="button" class="btn btn-secondary btn-block">
+              Сохранить копию в файл
+            </button>
+            <button id="btn-import-backup" type="button" class="btn btn-secondary btn-block">
+              Восстановить из файла
+            </button>
+            <input id="import-file-input" type="file" accept=".json,application/json" hidden>
+          </div>
+
+          <div class="settings-group">
+            <h3 class="settings-heading">О приложении</h3>
+            <div class="setting-item">
+              <div class="setting-copy">
+                <strong>Работа без интернета</strong>
+                <small id="settings-offline-status">Подготовка…</small>
+              </div>
+            </div>
+            <button id="btn-install-app" type="button" class="btn btn-primary btn-block" hidden>
+              Установить на главный экран
+            </button>
+            <button id="btn-settings-lock-now" type="button" class="btn btn-secondary btn-block">
+              Закрыть на замок сейчас
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: Change Password -->
+    <div id="password-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 id="password-modal-title">Смена пароля</h2>
+          <button type="button" class="icon-btn" data-close-modal="password-modal" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <form id="change-password-form" class="sheet-body" novalidate>
+          <div class="field">
+            <label for="old-password">Текущий пароль</label>
+            <input id="old-password" type="password" autocomplete="current-password" required>
+          </div>
+          <div class="field">
+            <label for="new-password">Новый пароль</label>
+            <input id="new-password" type="password" autocomplete="new-password" placeholder="Минимум 4 символа" required>
+          </div>
+          <div class="field">
+            <label for="new-password-confirm">Повторите новый пароль</label>
+            <input id="new-password-confirm" type="password" autocomplete="new-password" required>
+          </div>
+          <p id="change-password-error" class="form-error" role="alert" hidden></p>
+          <div class="sheet-actions">
+            <button type="submit" class="btn btn-primary btn-block">Обновить пароль</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Confirm Dialog -->
+    <div id="confirm-modal" class="modal-backdrop modal-backdrop-top" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+      <div class="dialog">
+        <h2 id="confirm-title">Подтвердите действие</h2>
+        <p id="confirm-message"></p>
+        <div class="dialog-actions">
+          <button id="confirm-cancel" type="button" class="btn btn-secondary">Отмена</button>
+          <button id="confirm-ok" type="button" class="btn btn-danger">Удалить</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
