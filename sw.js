@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'moy-bloknot-v1.0.0';
+const CACHE_VERSION = 'moy-bloknot-v1.1.0';
 const APP_ASSETS = [
   './',
   './index.html',

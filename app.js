@@ -2,6 +2,9 @@
   'use strict';
 
   const STORAGE_KEY = 'moy_bloknot_v1';
+  const FILES_DB_NAME = 'moy_bloknot_files_v1';
+  const FILES_STORE_NAME = 'files';
+  const MAX_BACKUP_FILES_BYTES = 25 * 1024 * 1024;
   const PBKDF2_ITERATIONS = 100000;
   const MAX_FAILED_ATTEMPTS = 5;
   const LOCKOUT_MS = 5000;
@@ -26,8 +29,148 @@
   let confirmResolver = null;
   let autoPromptedThisLock = false;
 
+  // Draft attachments state while note modal is open
+  let draftAttachments = [];
+  let removedAttachmentIds = new Set();
+  let thumbUrls = new Map();
+  let previewObjectUrl = null;
+  let previewFileInfo = null;
+  let filesDbPromise = null;
+
   // Helpers
   const $ = (id) => document.getElementById(id);
+
+  // IndexedDB helpers for storing any attached files offline
+  function openFilesDb() {
+    if (filesDbPromise) return filesDbPromise;
+    filesDbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error('INDEXEDDB_UNAVAILABLE'));
+        return;
+      }
+      const req = indexedDB.open(FILES_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(FILES_STORE_NAME)) {
+          db.createObjectStore(FILES_STORE_NAME, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        filesDbPromise = null;
+        reject(req.error || new Error('INDEXEDDB_ERROR'));
+      };
+    });
+    return filesDbPromise;
+  }
+
+  async function putFileRecord(record) {
+    const db = await openFilesDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(FILES_STORE_NAME, 'readwrite');
+      tx.objectStore(FILES_STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('PUT_FAILED'));
+      tx.onabort = () => reject(tx.error || new Error('PUT_ABORTED'));
+    });
+  }
+
+  async function getFileRecord(id) {
+    const db = await openFilesDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(FILES_STORE_NAME, 'readonly');
+      const req = tx.objectStore(FILES_STORE_NAME).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error || new Error('GET_FAILED'));
+    });
+  }
+
+  async function deleteFileRecord(id) {
+    try {
+      const db = await openFilesDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(FILES_STORE_NAME, 'readwrite');
+        tx.objectStore(FILES_STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  async function clearAllFiles() {
+    try {
+      const db = await openFilesDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(FILES_STORE_NAME, 'readwrite');
+        tx.objectStore(FILES_STORE_NAME).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  function formatFileSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '';
+    if (bytes < 1024) return `${bytes} Б`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+    const mb = bytes / (1024 * 1024);
+    if (mb < 100) return `${mb.toFixed(1).replace('.', ',')} МБ`;
+    return `${Math.round(mb)} МБ`;
+  }
+
+  function getFileExtension(name) {
+    const parts = String(name || '').split('.');
+    if (parts.length < 2) return '';
+    const ext = parts[parts.length - 1].trim().slice(0, 5);
+    return /^[a-zA-Z0-9]+$/.test(ext) ? ext.toUpperCase() : '';
+  }
+
+  function isImageMime(type, name = '') {
+    if (type && type.startsWith('image/')) return true;
+    return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
+  }
+
+  function isVideoMime(type, name = '') {
+    if (type && type.startsWith('video/')) return true;
+    return /\.(mp4|webm|mov|m4v|3gp)$/i.test(name);
+  }
+
+  function isAudioMime(type, name = '') {
+    if (type && type.startsWith('audio/')) return true;
+    return /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/i.test(name);
+  }
+
+  function revokeThumbUrls() {
+    thumbUrls.forEach((url) => URL.revokeObjectURL(url));
+    thumbUrls.clear();
+  }
+
+  function cleanupPreview() {
+    if (previewObjectUrl) {
+      URL.revokeObjectURL(previewObjectUrl);
+      previewObjectUrl = null;
+    }
+    previewFileInfo = null;
+    const stage = $('file-preview-stage');
+    if (stage) stage.innerHTML = '';
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const comma = res.indexOf(',');
+        resolve(comma >= 0 ? res.slice(comma + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error || new Error('READ_FAILED'));
+      reader.readAsDataURL(blob);
+    });
+  }
 
   function loadState() {
     try {
@@ -330,6 +473,14 @@
 
   function closeModal(id) {
     $(id).hidden = true;
+    if (id === 'file-preview-modal') {
+      cleanupPreview();
+    } else if (id === 'note-modal') {
+      cleanupPreview();
+      revokeThumbUrls();
+      draftAttachments = [];
+      removedAttachmentIds.clear();
+    }
     const anyOpen = document.querySelector('.modal-backdrop:not([hidden])');
     if (!anyOpen) {
       document.body.style.overflow = '';
@@ -418,6 +569,10 @@
   }
 
   function closeAllModals() {
+    cleanupPreview();
+    revokeThumbUrls();
+    draftAttachments = [];
+    removedAttachmentIds.clear();
     document.querySelectorAll('.modal-backdrop').forEach((m) => {
       m.hidden = true;
     });
@@ -619,7 +774,9 @@
       ? sorted.filter((n) => {
           const t = (n.title || '').toLowerCase();
           const c = (n.content || '').toLowerCase();
-          return t.includes(query) || c.includes(query);
+          const filesMatch = Array.isArray(n.attachments)
+            && n.attachments.some((a) => (a.name || '').toLowerCase().includes(query));
+          return t.includes(query) || c.includes(query) || filesMatch;
         })
       : sorted;
 
@@ -662,10 +819,11 @@
       const rawTitle = (note.title || '').trim();
       const rawContent = (note.content || '').trim();
       const lines = rawContent.split('\n').map((l) => l.trim()).filter(Boolean);
+      const attachCount = Array.isArray(note.attachments) ? note.attachments.length : 0;
 
       const titleEl = document.createElement('h2');
       titleEl.className = 'note-title';
-      titleEl.textContent = rawTitle || lines[0] || 'Без названия';
+      titleEl.textContent = rawTitle || lines[0] || (attachCount > 0 ? note.attachments[0].name : 'Без названия');
       card.appendChild(titleEl);
 
       const previewText = rawTitle ? rawContent : lines.slice(1).join('\n');
@@ -676,17 +834,218 @@
         card.appendChild(previewEl);
       }
 
+      const metaRow = document.createElement('div');
+      metaRow.className = 'note-meta-row';
+
       const dateEl = document.createElement('span');
       dateEl.className = 'note-date';
       dateEl.textContent = formatDateRu(note.updatedAt);
-      card.appendChild(dateEl);
+      metaRow.appendChild(dateEl);
 
+      if (attachCount > 0) {
+        const badge = document.createElement('span');
+        badge.className = 'note-attach-badge';
+        badge.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
+        const countTxt = document.createElement('span');
+        countTxt.textContent = `${attachCount} ${pluralizeRu(attachCount, 'файл', 'файла', 'файлов')}`;
+        badge.appendChild(countTxt);
+        metaRow.appendChild(badge);
+      }
+
+      card.appendChild(metaRow);
       listEl.appendChild(card);
     });
   }
 
+  function renderDraftAttachments() {
+    const listEl = $('note-attachments-list');
+    listEl.innerHTML = '';
+
+    if (draftAttachments.length === 0) {
+      listEl.hidden = true;
+      return;
+    }
+    listEl.hidden = false;
+
+    draftAttachments.forEach((att) => {
+      const row = document.createElement('div');
+      row.className = 'attachment-item';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'attachment-open';
+      openBtn.setAttribute('aria-label', `Открыть файл ${att.name}`);
+      openBtn.addEventListener('click', () => openFilePreview(att));
+
+      if (isImageMime(att.type, att.name)) {
+        const existingUrl = thumbUrls.get(att.id);
+        const img = document.createElement('img');
+        img.className = 'attachment-thumb';
+        img.alt = att.name;
+        if (existingUrl) {
+          img.src = existingUrl;
+        } else if (att.blob) {
+          const url = URL.createObjectURL(att.blob);
+          thumbUrls.set(att.id, url);
+          img.src = url;
+        } else {
+          // Load thumbnail lazily from IndexedDB
+          const placeholder = document.createElement('div');
+          placeholder.className = 'attachment-icon';
+          placeholder.textContent = 'ФОТО';
+          openBtn.appendChild(placeholder);
+          getFileRecord(att.id)
+            .then((rec) => {
+              if (!rec || !rec.blob) return;
+              if (!draftAttachments.some((d) => d.id === att.id)) return;
+              const url = URL.createObjectURL(rec.blob);
+              thumbUrls.set(att.id, url);
+              img.src = url;
+              if (placeholder.parentNode === openBtn) {
+                openBtn.replaceChild(img, placeholder);
+              }
+            })
+            .catch(() => {});
+        }
+        if (img.src) {
+          openBtn.appendChild(img);
+        }
+      } else {
+        const iconBox = document.createElement('div');
+        iconBox.className = 'attachment-icon';
+        const ext = getFileExtension(att.name);
+        if (ext) {
+          iconBox.textContent = ext;
+        } else {
+          iconBox.innerHTML =
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>';
+        }
+        openBtn.appendChild(iconBox);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'attachment-info';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'attachment-name';
+      nameEl.textContent = att.name;
+      const sizeEl = document.createElement('span');
+      sizeEl.className = 'attachment-size';
+      sizeEl.textContent = formatFileSize(att.size) || 'Файл';
+      info.append(nameEl, sizeEl);
+      openBtn.appendChild(info);
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'attachment-remove';
+      removeBtn.setAttribute('aria-label', `Убрать файл ${att.name}`);
+      removeBtn.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      removeBtn.addEventListener('click', () => {
+        if (!att.isNew) {
+          removedAttachmentIds.add(att.id);
+        }
+        const url = thumbUrls.get(att.id);
+        if (url) {
+          URL.revokeObjectURL(url);
+          thumbUrls.delete(att.id);
+        }
+        draftAttachments = draftAttachments.filter((d) => d.id !== att.id);
+        renderDraftAttachments();
+      });
+
+      row.append(openBtn, removeBtn);
+      listEl.appendChild(row);
+    });
+  }
+
+  async function openFilePreview(att) {
+    cleanupPreview();
+    let blob = att.blob || null;
+    if (!blob) {
+      try {
+        const rec = await getFileRecord(att.id);
+        if (rec && rec.blob) {
+          blob = rec.blob;
+        }
+      } catch {
+        // Handled below
+      }
+    }
+
+    if (!blob) {
+      showToast('Не удалось открыть файл — возможно, он был удалён.');
+      return;
+    }
+
+    const mime = blob.type || att.type || 'application/octet-stream';
+    const url = URL.createObjectURL(blob);
+    previewObjectUrl = url;
+    previewFileInfo = { name: att.name, type: mime, size: blob.size || att.size, blob };
+
+    $('file-preview-title').textContent = att.name;
+    const sizeText = formatFileSize(blob.size || att.size);
+    const ext = getFileExtension(att.name);
+    $('file-preview-meta').textContent = [ext ? `Файл ${ext}` : 'Файл', sizeText].filter(Boolean).join(' · ');
+
+    const stage = $('file-preview-stage');
+    stage.innerHTML = '';
+
+    if (isImageMime(mime, att.name)) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = att.name;
+      stage.appendChild(img);
+    } else if (isVideoMime(mime, att.name)) {
+      const video = document.createElement('video');
+      video.src = url;
+      video.controls = true;
+      video.playsInline = true;
+      stage.appendChild(video);
+    } else if (isAudioMime(mime, att.name)) {
+      const audio = document.createElement('audio');
+      audio.src = url;
+      audio.controls = true;
+      stage.appendChild(audio);
+    } else {
+      const ph = document.createElement('div');
+      ph.className = 'file-preview-placeholder';
+      const phIcon = document.createElement('div');
+      phIcon.className = 'file-preview-placeholder-icon';
+      if (ext) {
+        phIcon.textContent = ext;
+      } else {
+        phIcon.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>';
+      }
+      const phText = document.createElement('span');
+      phText.textContent = 'Нажмите «Скачать файл» или «Открыть / Поделиться», чтобы посмотреть его на телефоне.';
+      ph.append(phIcon, phText);
+      stage.appendChild(ph);
+    }
+
+    // Show Android Share/Open button when browser supports sharing this file
+    const shareBtn = $('btn-share-preview-file');
+    let canShareFile = false;
+    try {
+      if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+        const testFile = new File([blob], att.name, { type: mime });
+        canShareFile = navigator.canShare({ files: [testFile] });
+      }
+    } catch {
+      canShareFile = false;
+    }
+    shareBtn.hidden = !canShareFile;
+
+    openModal('file-preview-modal');
+  }
+
   function openNoteModal(id = null) {
     showError('note-form-error', '');
+    revokeThumbUrls();
+    removedAttachmentIds.clear();
+    $('note-file-input').value = '';
+
     if (id) {
       const note = state.notes.find((n) => n.id === id);
       if (!note) return;
@@ -695,13 +1054,27 @@
       $('note-title').value = note.title || '';
       $('note-content').value = note.content || '';
       $('btn-delete-note').hidden = false;
+      draftAttachments = Array.isArray(note.attachments)
+        ? note.attachments.map((a) => ({
+            id: a.id,
+            name: a.name,
+            type: a.type || '',
+            size: a.size || 0,
+            createdAt: a.createdAt || Date.now(),
+            isNew: false,
+            blob: null
+          }))
+        : [];
     } else {
       $('note-modal-title').textContent = 'Новая заметка';
       $('note-id').value = '';
       $('note-title').value = '';
       $('note-content').value = '';
       $('btn-delete-note').hidden = true;
+      draftAttachments = [];
     }
+
+    renderDraftAttachments();
     openModal('note-modal');
     if (!id) {
       setTimeout(() => $('note-title').focus(), 120);
@@ -740,15 +1113,47 @@
     }
   }
 
-  function exportBackup() {
+  async function exportBackup() {
+    const filesMap = {};
+    let totalBytes = 0;
+    let skippedFiles = 0;
+
+    for (const note of state.notes) {
+      if (!Array.isArray(note.attachments)) continue;
+      for (const att of note.attachments) {
+        try {
+          const rec = await getFileRecord(att.id);
+          if (!rec || !rec.blob) continue;
+          const fileSize = rec.blob.size || att.size || 0;
+          if (totalBytes + fileSize > MAX_BACKUP_FILES_BYTES) {
+            skippedFiles += 1;
+            continue;
+          }
+          const data = await blobToBase64(rec.blob);
+          filesMap[att.id] = {
+            id: att.id,
+            name: rec.name || att.name,
+            type: rec.type || att.type || 'application/octet-stream',
+            size: fileSize,
+            createdAt: rec.createdAt || att.createdAt || Date.now(),
+            data
+          };
+          totalBytes += fileSize;
+        } catch {
+          skippedFiles += 1;
+        }
+      }
+    }
+
     const payload = {
       app: 'Мой блокнот',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       series: state.series,
-      notes: state.notes
+      notes: state.notes,
+      files: filesMap
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const datePart = new Date().toISOString().slice(0, 10);
@@ -758,7 +1163,11 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('Копия сохранена в файл');
+    if (skippedFiles > 0) {
+      showToast(`Копия сохранена (большие файлы не поместились: ${skippedFiles})`, 4200);
+    } else {
+      showToast('Копия сохранена в файл');
+    }
   }
 
   async function importBackupFile(file) {
@@ -771,14 +1180,43 @@
       }
       const seriesCount = Array.isArray(parsed.series) ? parsed.series.length : 0;
       const notesCount = Array.isArray(parsed.notes) ? parsed.notes.length : 0;
+      const filesMap = parsed.files && typeof parsed.files === 'object' ? parsed.files : {};
+      const filesCount = Object.keys(filesMap).length;
+      const filesPart = filesCount > 0
+        ? ` и ${filesCount} ${pluralizeRu(filesCount, 'файл', 'файла', 'файлов')}`
+        : '';
+
       const ok = await askConfirm({
         title: 'Восстановить копию?',
-        message: `В файле: ${seriesCount} ${pluralizeRu(seriesCount, 'сериал', 'сериала', 'сериалов')} и ${notesCount} ${pluralizeRu(notesCount, 'заметка', 'заметки', 'заметок')}. Текущие записи будут заменены данными из файла. Пароль останется прежним.`,
+        message: `В файле: ${seriesCount} ${pluralizeRu(seriesCount, 'сериал', 'сериала', 'сериалов')}, ${notesCount} ${pluralizeRu(notesCount, 'заметка', 'заметки', 'заметок')}${filesPart}. Текущие записи будут заменены данными из файла. Пароль останется прежним.`,
         okText: 'Восстановить',
         cancelText: 'Отмена',
         isDanger: false
       });
       if (!ok) return;
+
+      await clearAllFiles();
+
+      const restoredIds = new Set();
+      for (const fileEntry of Object.values(filesMap)) {
+        if (!fileEntry || !fileEntry.id || typeof fileEntry.data !== 'string') continue;
+        try {
+          const bytes = base64ToBytes(fileEntry.data);
+          const mime = fileEntry.type || 'application/octet-stream';
+          const blob = new Blob([bytes], { type: mime });
+          await putFileRecord({
+            id: String(fileEntry.id),
+            name: String(fileEntry.name || 'file'),
+            type: mime,
+            size: blob.size,
+            createdAt: typeof fileEntry.createdAt === 'number' ? fileEntry.createdAt : Date.now(),
+            blob
+          });
+          restoredIds.add(String(fileEntry.id));
+        } catch {
+          // Skip broken attachment
+        }
+      }
 
       state.series = (parsed.series || []).map((s) => ({
         id: typeof s.id === 'string' ? s.id : createId(),
@@ -793,7 +1231,18 @@
         id: typeof n.id === 'string' ? n.id : createId(),
         title: String(n.title || '').slice(0, 160),
         content: String(n.content || ''),
-        updatedAt: typeof n.updatedAt === 'number' ? n.updatedAt : Date.now()
+        updatedAt: typeof n.updatedAt === 'number' ? n.updatedAt : Date.now(),
+        attachments: Array.isArray(n.attachments)
+          ? n.attachments
+              .filter((a) => a && typeof a.id === 'string' && restoredIds.has(a.id))
+              .map((a) => ({
+                id: a.id,
+                name: String(a.name || 'file'),
+                type: String(a.type || ''),
+                size: typeof a.size === 'number' ? a.size : 0,
+                createdAt: typeof a.createdAt === 'number' ? a.createdAt : Date.now()
+              }))
+          : []
       }));
 
       saveState();
@@ -810,13 +1259,18 @@
     $('offline-badge').hidden = navigator.onLine;
   }
 
-  // Service worker registration
+  // Service worker registration with automatic update check
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
     window.addEventListener('load', () => {
       navigator.serviceWorker
         .register('./sw.js', { scope: './' })
-        .then(() => updateSettingsUI())
+        .then((reg) => {
+          updateSettingsUI();
+          if (navigator.onLine && typeof reg.update === 'function') {
+            reg.update().catch(() => {});
+          }
+        })
         .catch(() => {});
     });
   }
@@ -979,6 +1433,7 @@
       });
       if (!doubleOk) return;
       localStorage.removeItem(STORAGE_KEY);
+      await clearAllFiles();
       state = DEFAULT_DATA();
       enterSetupScreen();
       showToast('Блокнот сброшен');
@@ -1087,40 +1542,148 @@
       $('notes-search').focus();
     });
 
-    $('note-form').addEventListener('submit', (e) => {
+    $('btn-attach-file').addEventListener('click', () => {
+      $('note-file-input').value = '';
+      $('note-file-input').click();
+    });
+
+    $('note-file-input').addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      if (files.length === 0) return;
+
+      files.forEach((file) => {
+        draftAttachments.push({
+          id: createId(),
+          name: file.name || 'file',
+          type: file.type || 'application/octet-stream',
+          size: file.size || 0,
+          createdAt: Date.now(),
+          isNew: true,
+          blob: file
+        });
+      });
+
+      renderDraftAttachments();
+      showError('note-form-error', '');
+      const word = pluralizeRu(files.length, 'файл добавлен', 'файла добавлены', 'файлов добавлено');
+      showToast(files.length === 1 ? 'Файл прикреплён — нажмите «Сохранить»' : `${files.length} ${word} — нажмите «Сохранить»`);
+    });
+
+    $('btn-download-preview-file').addEventListener('click', () => {
+      if (!previewFileInfo || !previewObjectUrl) return;
+      const a = document.createElement('a');
+      a.href = previewObjectUrl;
+      a.download = previewFileInfo.name || 'file';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('Файл сохраняется в «Загрузки»');
+    });
+
+    $('btn-share-preview-file').addEventListener('click', async () => {
+      if (!previewFileInfo || !previewFileInfo.blob) return;
+      try {
+        const shareFile = new File([previewFileInfo.blob], previewFileInfo.name, {
+          type: previewFileInfo.type || 'application/octet-stream'
+        });
+        await navigator.share({
+          files: [shareFile],
+          title: previewFileInfo.name
+        });
+      } catch (err) {
+        if (!err || err.name !== 'AbortError') {
+          showToast('Не удалось открыть — нажмите «Скачать файл»');
+        }
+      }
+    });
+
+    $('note-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       showError('note-form-error', '');
       const title = $('note-title').value.trim();
       const content = $('note-content').value.trim();
 
-      if (!title && !content) {
-        showError('note-form-error', 'Напишите заголовок или текст заметки.');
+      if (!title && !content && draftAttachments.length === 0) {
+        showError('note-form-error', 'Напишите заголовок, текст или прикрепите файл.');
         $('note-content').focus();
         return;
       }
 
-      const id = $('note-id').value;
-      if (id) {
-        const existing = state.notes.find((n) => n.id === id);
-        if (existing) {
-          existing.title = title;
-          existing.content = content;
-          existing.updatedAt = Date.now();
-        }
-        showToast('Заметка сохранена');
-      } else {
-        state.notes.unshift({
-          id: createId(),
-          title,
-          content,
-          updatedAt: Date.now()
-        });
-        showToast('Заметка создана');
-      }
+      const submitBtn = $('note-form').querySelector('button[type="submit"]');
+      submitBtn.disabled = true;
 
-      saveState();
-      renderNotes();
-      closeModal('note-modal');
+      try {
+        // Save any newly attached files into IndexedDB first
+        const savedNewIds = [];
+        try {
+          for (const att of draftAttachments) {
+            if (att.isNew && att.blob) {
+              await putFileRecord({
+                id: att.id,
+                name: att.name,
+                type: att.type,
+                size: att.size,
+                createdAt: att.createdAt,
+                blob: att.blob
+              });
+              att.isNew = false;
+              savedNewIds.push(att.id);
+            }
+          }
+        } catch (err) {
+          // Clean up partially saved blobs on error
+          for (const savedId of savedNewIds) {
+            await deleteFileRecord(savedId);
+          }
+          if (err && err.name === 'QuotaExceededError') {
+            showError('note-form-error', 'Недостаточно места в памяти телефона для сохранения файла.');
+          } else {
+            showError('note-form-error', 'Не удалось сохранить прикреплённый файл. Попробуйте другой.');
+          }
+          return;
+        }
+
+        // Delete files the user removed from this note
+        for (const removedId of removedAttachmentIds) {
+          await deleteFileRecord(removedId);
+        }
+        removedAttachmentIds.clear();
+
+        const attachmentsMeta = draftAttachments.map((a) => ({
+          id: a.id,
+          name: a.name,
+          type: a.type,
+          size: a.size,
+          createdAt: a.createdAt
+        }));
+
+        const id = $('note-id').value;
+        if (id) {
+          const existing = state.notes.find((n) => n.id === id);
+          if (existing) {
+            existing.title = title;
+            existing.content = content;
+            existing.attachments = attachmentsMeta;
+            existing.updatedAt = Date.now();
+          }
+          showToast('Заметка сохранена');
+        } else {
+          state.notes.unshift({
+            id: createId(),
+            title,
+            content,
+            attachments: attachmentsMeta,
+            updatedAt: Date.now()
+          });
+          showToast('Заметка создана');
+        }
+
+        saveState();
+        renderNotes();
+        closeModal('note-modal');
+      } finally {
+        submitBtn.disabled = false;
+      }
     });
 
     $('btn-delete-note').addEventListener('click', async () => {
@@ -1129,12 +1692,17 @@
       if (!note) return;
       const ok = await askConfirm({
         title: 'Удалить заметку?',
-        message: 'Эта заметка будет удалена без возможности возврата.',
+        message: 'Эта заметка и все прикреплённые к ней файлы будут удалены без возможности возврата.',
         okText: 'Удалить',
         cancelText: 'Отмена',
         isDanger: true
       });
       if (!ok) return;
+      if (Array.isArray(note.attachments)) {
+        for (const att of note.attachments) {
+          await deleteFileRecord(att.id);
+        }
+      }
       state.notes = state.notes.filter((n) => n.id !== id);
       saveState();
       renderNotes();

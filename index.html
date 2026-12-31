@@ -361,7 +361,20 @@
 
           <div class="field field-grow">
             <label for="note-content">Текст заметки</label>
-            <textarea id="note-content" placeholder="Напишите всё, что нужно запомнить…" rows="7"></textarea>
+            <textarea id="note-content" placeholder="Напишите всё, что нужно запомнить…" rows="6"></textarea>
+          </div>
+
+          <div class="attachments-section">
+            <div class="attachments-header">
+              <button id="btn-attach-file" type="button" class="btn btn-attach btn-block">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                </svg>
+                <span>Прикрепить файл</span>
+              </button>
+              <input id="note-file-input" type="file" multiple hidden>
+            </div>
+            <div id="note-attachments-list" class="attachments-list" hidden></div>
           </div>
 
           <p id="note-form-error" class="form-error" role="alert" hidden></p>
@@ -485,6 +498,34 @@
             <button type="submit" class="btn btn-primary btn-block">Обновить пароль</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- MODAL: File Preview -->
+    <div id="file-preview-modal" class="modal-backdrop modal-backdrop-preview" hidden role="dialog" aria-modal="true" aria-labelledby="file-preview-title">
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 id="file-preview-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:8px;">Файл</h2>
+          <button type="button" class="icon-btn" data-close-modal="file-preview-modal" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="sheet-body file-preview-body">
+          <div id="file-preview-stage" class="file-preview-stage"></div>
+          <p id="file-preview-meta" class="file-preview-meta"></p>
+          <div class="sheet-actions" style="width:100%;">
+            <button id="btn-share-preview-file" type="button" class="btn btn-secondary btn-block" hidden>
+              Открыть / Поделиться
+            </button>
+            <button id="btn-download-preview-file" type="button" class="btn btn-primary btn-block">
+              Скачать файл
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
